@@ -32,6 +32,63 @@ returns NULL.
   every ROS 2 node started with a parameters file crashes in `rclcpp::init()`, with 0xC0000005 (or
   0xC0000374, heap corruption). `ros2 launch` passes parameters that way.
 
+## Why memchr(s, 0, SIZE_MAX)
+
+`memchr(s, c, n)` searches the first `n` bytes at `s` for the byte `c`, and returns a pointer to
+the first match, or NULL. `memchr(s, 0, SIZE_MAX)` uses it to find a string's terminating NUL with
+no limit on the search, so that `p - s` is the string's length, as `strlen(s)` would give.
+
+rcutils does this to share one function:
+
+- `rcutils_strndup(str, max_length)` copies strings that may not be NUL-terminated. It finds the
+  length with `memchr(str, '\0', max_length)`, which never looks past `max_length` bytes.
+- `rcutils_strdup` reuses it for ordinary strings, passing `SIZE_MAX` to mean "no bound".
+
+This relies on memchr stopping at the first match. A vectorized memchr that first computes the end
+of the region, `s + n`, breaks on it:
+
+- with `n = SIZE_MAX`, `s + n` wraps past the top of the address space to `s - 1`;
+- the AVX2 variant above computes its last block as `s + n - 32`, which wraps to about `s - 33`.
+  It therefore treats the region as less than two blocks long, checks up to 64 bytes, and returns
+  NULL.
+
+The SSE2 variant counts down the remaining length instead of comparing addresses, so a huge `n`
+does no harm there.
+
+A caller that knows it has a NUL-terminated string can use `strlen(s)`. A caller with a buffer of
+`len` bytes that may not be terminated can pass `len`. Either way `s + n` never goes past the end
+of real memory, and every variant gives the right answer.
+
+## Is it a bug in memchr? Has it been seen before?
+
+- **The standard.** The C standard says memchr searches "the initial n characters of the object
+  pointed to by s". Read strictly, the object must have `n` bytes, so `memchr(s, 0, SIZE_MAX)` on a
+  short string is arguably undefined behaviour, though the match comes long before any missing
+  byte. That is the view in a 2024 gnulib discussion of integer overflows in memchr: clamping the
+  count to avoid the overflow "still violates the specification"
+  ([1](https://www.mail-archive.com/bug-gnulib@gnu.org/msg47213.html),
+  [2](https://www.mail-archive.com/bug-gnulib@gnu.org/msg47385.html)). The opposing view is that
+  memchr stops at the first match, so the bytes after it are never read. POSIX, and possibly C23,
+  say that explicitly; their exact wording hasn't been checked here.
+- **The same overflow elsewhere.** In 2021 glibc fixed the same kind of overflow in its x86 SSE2 and
+  AVX2 `wmemchr` and `wcsnlen`, rewriting `(ptr + count) - 16` to avoid the wrap
+  ([patch](https://sourceware.org/pipermail/libc-alpha/2021-June/127460.html),
+  [related](https://sourceware.org/pipermail/libc-alpha/2021-June/127461.html)). glibc's
+  `memrchr_avx2` had a related wraparound bug, found by formal verification
+  ([Zellic](https://www.zellic.io/blog/x86-formal-verification-memrchr/)).
+- **No earlier report found.** As of December 2026, searches found no report of this bug in the
+  Visual C++ runtime's memchr, nothing describing the `fothk` function overrides, and no rcutils
+  issue about it.
+
+Several things make it easy to miss:
+
+- It only fires when `s + n` wraps. Ordinary calls, with a count that fits the buffer, work on
+  every variant.
+- It needs a recent runtime (14.5x), on an OS that substitutes the AVX2 variant (Windows Server
+  2025; possibly recent Windows 11), on a CPU with AVX2 but not AVX-512 (such as the EPYC 7763).
+- What a program sees is a crash in memcpy, or heap corruption, not a wrong answer from memchr. On
+  pools of cloud machines with mixed CPUs, the failures look random.
+
 ## The demos
 
 | File | Needs | Shows |
