@@ -94,10 +94,11 @@ Several things make it easy to miss:
 | File | Needs | Shows |
 |---|---|---|
 | `memchr_demo.c` | the C runtime only | `memchr(str, '\0', SIZE_MAX)` for every alignment, lengths 0 to 300, and NULs near a page boundary. It counts the calls that don't return the NUL, and never crashes. It also prints the CPU and the module and offset of the code `memchr` and `memcpy` reach. |
+| `memchr_wrap.c` | the C runtime only | the shortest reproduction, 15 lines: a single `memchr(buffer, '\0', SIZE_MAX)` with the NUL at offset 100. It prints what memchr returned and what it should have, and exits 1 if they differ. |
 | `strdup_demo.c` | rcutils | `rcutils_strdup` on heap strings of 1 to 300 characters. Crashes if the bug is in reach. |
 | `talker-loop.ps1` | a ROS 2 install | starts `demo_nodes_cpp`'s talker 50 times with `--params-file`, and reports the starts that crash. |
 
-The workflow `.github/workflows/demo.yml`, started by hand, runs all three on `windows-2025` and
+The workflow `.github/workflows/demo.yml`, started by hand, runs all four on `windows-2025` and
 `windows-2022`, using the ROS 2 Jazzy binary release and the pixi environment in `pixi.toml`.
 GitHub assigns runners with different CPUs, so a run may need repeating before it lands on an
 affected one. Each job prints its CPU.
@@ -107,6 +108,9 @@ To build and run them yourself:
 ```
 cl /O2 /MD memchr_demo.c
 memchr_demo.exe
+
+cl /O2 /MD memchr_wrap.c
+memchr_wrap.exe
 
 call windows-env.bat C:\pixi_ws C:\pixi_ws\ros2-windows
 cl /O2 /MD strdup_demo.c /I C:\pixi_ws\ros2-windows\include\rcutils ^
@@ -123,7 +127,10 @@ On the `windows-2025` runner with an AMD EPYC 7763 (image `win25-vs2026` 2026120
 `vcruntime140.dll` 14.52.37029.0):
 
 - `memchr_demo`: 32,564 of 38,829 calls returned NULL, for every string of 64 or more characters.
+- `memchr_wrap`: `memchr returned 0000000000000000, expected 00007FF78C3D3104`.
 - `strdup_demo`: crashed with 0xC0000005.
 - talker with `--params-file`: 50 of 50 starts crashed with 0xC0000005.
 
-On every other runner tried, all three passed.
+The `memchr_demo` count varies a little from run to run: 32,557 to 32,565 so far.
+
+On every other runner tried, all of them passed, including `windows-2022` on an EPYC 7763.
