@@ -68,8 +68,12 @@ of real memory, and every variant gives the right answer.
   count to avoid the overflow "still violates the specification"
   ([1](https://www.mail-archive.com/bug-gnulib@gnu.org/msg47213.html),
   [2](https://www.mail-archive.com/bug-gnulib@gnu.org/msg47385.html)). The opposing view is that
-  memchr stops at the first match, so the bytes after it are never read. POSIX, and possibly C23,
-  say that explicitly; their exact wording hasn't been checked here.
+  memchr stops at the first match, so the bytes after it are never read. The standards say so
+  explicitly. Since C11, the same paragraph adds: "The implementation shall behave as if it reads
+  the characters sequentially and stops as soon as a matching character is found" (C11 §7.24.5.1,
+  C23 §7.26.5.2, checked in drafts N1570 and N3096). POSIX.1-2024 has the same sentence for bytes,
+  and POSIX.1-2017 says "byte by byte". So a count past the end of the object is allowed as long as
+  the match is within it.
 - **The same overflow elsewhere.** In 2021 glibc fixed the same kind of overflow in its x86 SSE2 and
   AVX2 `wmemchr` and `wcsnlen`, rewriting `(ptr + count) - 16` to avoid the wrap
   ([patch](https://sourceware.org/pipermail/libc-alpha/2021-June/127460.html),
