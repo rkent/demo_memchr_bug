@@ -125,3 +125,62 @@ jobs:
           "rcutils_strdup:           $env:STRDUP"
           "talker --params-file:     $env:TALKER"
           "(failure means the demo showed the bug)"
+
+  # Windows 11 (build 26100, like Server 2025) on ARM64, with the demos built as x64 programs and
+  # run under emulation. It shows whether Windows 11 substitutes the AVX2 memchr: memchr_demo prints
+  # the AVX2 flag the emulator reports and the code memchr reaches. A pass with AVX2 0 proves
+  # nothing.
+  windows-11-arm:
+    name: windows-11-arm (x64 emulated)
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: OS, CPU and Visual C++ runtime
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          "{0} {1}" -f $os.Caption, $os.Version
+          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          $machines = @{ 0x8664 = 'x64'; 0xAA64 = 'ARM64'; 0x14C = 'x86' }
+          foreach ($dll in 'vcruntime140.dll', 'ucrtbase.dll') {
+            $path = "$env:SystemRoot\System32\$dll"
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+            $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+            "{0,-20} {1,-16} {2}" -f $dll, (Get-Item $path).VersionInfo.FileVersion, $machines[[int]$machine]
+          }
+
+      - name: memchr demo, x64, runtime DLLs
+        id: memchr_md
+        continue-on-error: true
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvarsall.bat" x64 > nul || exit /b 1
+          cl /nologo /O2 /MD memchr_demo.c /Fe:memchr_demo_md.exe || exit /b 1
+          memchr_demo_md.exe
+
+      - name: memchr short reproduction, x64, runtime DLLs
+        id: memchr_wrap
+        continue-on-error: true
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvarsall.bat" x64 > nul || exit /b 1
+          cl /nologo /O2 /MD memchr_wrap.c || exit /b 1
+          memchr_wrap.exe
+
+      - name: Summary
+        shell: pwsh
+        env:
+          MEMCHR_MD: ${{ steps.memchr_md.outcome }}
+          MEMCHR_WRAP: ${{ steps.memchr_wrap.outcome }}
+        run: |
+          (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          "memchr, runtime DLLs:     $env:MEMCHR_MD"
+          "memchr short repro (DLL): $env:MEMCHR_WRAP"
+          "(failure means the demo showed the bug)"
